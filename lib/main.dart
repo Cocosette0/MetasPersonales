@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
 import 'dart:math' as math;
@@ -32,6 +33,7 @@ const String kOnboardedKey = 'aether_finanzas_onboarded';
 const String kCardSizeKey = 'aether_card_size_v1';
 const String kAppPinKey = 'aether_app_pin_v1';
 const String kBiometricEnabledKey = 'aether_biometric_v1';
+const String kAutoLockSecondsKey = 'aether_auto_lock_seconds_v1';
 const String kAutoCloudProviderKey = 'aether_auto_cloud_provider_v1';
 const String kCloudPrivacyAcceptedKey = 'aether_cloud_privacy_ok_v1';
 const String kLastCloudSyncKey = 'aether_last_cloud_sync_v1';
@@ -664,7 +666,7 @@ class HomeControllerScreen extends StatefulWidget {
 }
 
 class _HomeControllerScreenState extends State<HomeControllerScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   List<GoalItem> _goals = [];
   String _currencyCode = 'EUR';
   CardSizeMode _cardSize = CardSizeMode.large;
@@ -677,6 +679,11 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
   bool _isLocked = false;
   String _autoCloudProvider = 'none';
   String? _lastCloudSyncText;
+
+  // Bloqueo automático configurable: 0 = Inmediato, -1 = Nunca, >0 = Segundos
+  int _autoLockSeconds = 60;
+  DateTime? _pausedAt;
+  Timer? _inactivityTimer;
 
   // Pestaña activa de la barra inferior: 0 = Objetivos, 1 = Configuración
   int _bottomTabIndex = 0;
@@ -692,6 +699,7 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _liquidController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 4),
@@ -711,9 +719,51 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _inactivityTimer?.cancel();
     _liquidController.dispose();
     _confettiController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_appPin == null || _autoLockSeconds == -1) return;
+
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      _pausedAt ??= DateTime.now();
+      if (_autoLockSeconds == 0 && !_isLocked) {
+        setState(() => _isLocked = true);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_pausedAt != null && _autoLockSeconds > 0) {
+        final elapsed = DateTime.now().difference(_pausedAt!).inSeconds;
+        if (elapsed >= _autoLockSeconds && !_isLocked) {
+          setState(() => _isLocked = true);
+        }
+      }
+      _pausedAt = null;
+      _resetInactivityTimer();
+    }
+  }
+
+  void _resetInactivityTimer() {
+    _inactivityTimer?.cancel();
+    if (_appPin == null || _autoLockSeconds <= 0 || _isLocked) return;
+
+    _inactivityTimer = Timer(Duration(seconds: _autoLockSeconds), () {
+      if (mounted && _appPin != null && !_isLocked) {
+        setState(() => _isLocked = true);
+      }
+    });
+  }
+
+  Future<void> _updateAutoLockInterval(int seconds) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(kAutoLockSecondsKey, seconds);
+    setState(() => _autoLockSeconds = seconds);
+    _resetInactivityTimer();
+    _showSnack('Bloqueo automático actualizado.');
   }
 
   Future<void> _bootstrap() async {
@@ -725,6 +775,7 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
     final savedSize = prefs.getString(kCardSizeKey) ?? 'large';
     final savedPin = prefs.getString(kAppPinKey);
     final bioEnabled = prefs.getBool(kBiometricEnabledKey) ?? true;
+    final savedAutoLock = prefs.getInt(kAutoLockSecondsKey) ?? 60;
     final cloudProv = prefs.getString(kAutoCloudProviderKey) ?? 'none';
     final lastSync = prefs.getString(kLastCloudSyncKey);
     final cachedRatesDate = prefs.getString(kCachedRatesDateKey);
@@ -756,6 +807,7 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
       );
       _appPin = (savedPin != null && savedPin.length >= 4) ? savedPin : null;
       _biometricEnabled = bioEnabled;
+      _autoLockSeconds = savedAutoLock;
       _autoCloudProvider = cloudProv;
       _lastCloudSyncText = lastSync;
       _ratesLastUpdatedText = cachedRatesDate;
@@ -766,7 +818,7 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
       _isLoading = false;
     });
 
-    // Actualizar las 20 divisas online en segundo plano sin bloquear el arranque
+    _resetInactivityTimer();
     _refreshRatesOnline(silent: true);
   }
 
@@ -1314,7 +1366,10 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
       return PinLockScreen(
         expectedPin: _appPin!,
         biometricEnabled: _biometricEnabled,
-        onUnlocked: () => setState(() => _isLocked = false),
+        onUnlocked: () {
+          setState(() => _isLocked = false);
+          _resetInactivityTimer();
+        },
       );
     }
 
@@ -1362,6 +1417,7 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
             currencyCode: _currencyCode,
             hasPin: _appPin != null,
             biometricEnabled: _biometricEnabled,
+            autoLockSeconds: _autoLockSeconds,
             autoCloudProvider: _autoCloudProvider,
             lastCloudSyncText: _lastCloudSyncText,
             ratesLastUpdatedText: _ratesLastUpdatedText,
@@ -1373,6 +1429,7 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
               await prefs.setBool(kBiometricEnabledKey, val);
               setState(() => _biometricEnabled = val);
             },
+            onChangeAutoLock: _updateAutoLockInterval,
             onSelectCloudProvider: _configureAutoCloudBackup,
             onRestoreFromCloud: _restoreFromCloudNow,
             onExportJson: _exportBackupJSON,
@@ -1381,11 +1438,13 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
               final prefs = await SharedPreferences.getInstance();
               await prefs.setString(kAppPinKey, newPin);
               setState(() => _appPin = newPin);
+              _resetInactivityTimer();
               _showSnack('PIN de privacidad activado.');
             },
             onRemovePin: () async {
               final prefs = await SharedPreferences.getInstance();
               await prefs.remove(kAppPinKey);
+              _inactivityTimer?.cancel();
               setState(() => _appPin = null);
               _showSnack('Bloqueo por PIN desactivado.');
             },
@@ -1405,16 +1464,19 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
                 kCardSizeKey,
                 kAppPinKey,
                 kBiometricEnabledKey,
+                kAutoLockSecondsKey,
                 kAutoCloudProviderKey,
                 kLastCloudSyncKey,
               ]) {
                 await prefs.remove(k);
               }
+              _inactivityTimer?.cancel();
               setState(() {
                 _goals = [];
                 _currencyCode = 'EUR';
                 _cardSize = CardSizeMode.large;
                 _appPin = null;
+                _autoLockSeconds = 60;
                 _autoCloudProvider = 'none';
                 _lastCloudSyncText = null;
                 _bottomTabIndex = 0;
@@ -1446,116 +1508,120 @@ class _HomeControllerScreenState extends State<HomeControllerScreen>
                 globalPct: globalPct,
               ));
 
-    return Stack(
-      children: [
-        Scaffold(
-          extendBody: true,
-          body: activeBody,
-          bottomNavigationBar: SafeArea(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                isWideOrWeb ? math.min(260.0, size.width * 0.22) : 20,
-                0,
-                isWideOrWeb ? math.min(260.0, size.width * 0.22) : 20,
-                12,
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(32),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                  child: Container(
-                    height: 68,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF18181B).withValues(alpha: 0.76)
-                          : Colors.white.withValues(alpha: 0.84),
-                      borderRadius: BorderRadius.circular(32),
-                      border: Border.all(
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _resetInactivityTimer(),
+      child: Stack(
+        children: [
+          Scaffold(
+            extendBody: true,
+            body: activeBody,
+            bottomNavigationBar: SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  isWideOrWeb ? math.min(260.0, size.width * 0.22) : 20,
+                  0,
+                  isWideOrWeb ? math.min(260.0, size.width * 0.22) : 20,
+                  12,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(32),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                    child: Container(
+                      height: 68,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
                         color: isDark
-                            ? Colors.white.withValues(alpha: 0.14)
-                            : Colors.black.withValues(alpha: 0.08),
-                        width: 1,
+                            ? const Color(0xFF18181B).withValues(alpha: 0.76)
+                            : Colors.white.withValues(alpha: 0.84),
+                        borderRadius: BorderRadius.circular(32),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.14)
+                              : Colors.black.withValues(alpha: 0.08),
+                          width: 1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
+                            blurRadius: 20,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.12),
-                          blurRadius: 20,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        Expanded(
-                          child: _GlassNavBarItem(
-                            icon: Icons.track_changes_rounded,
-                            label: 'Objetivos',
-                            isActive: _bottomTabIndex == 0,
-                            onTap: () {
-                              setState(() {
-                                _bottomTabIndex = 0;
-                                if (_activeCategoryFilter != 'Todas') {
-                                  _activeCategoryFilter = 'Todas';
-                                }
-                              });
-                            },
-                          ),
-                        ),
-                        GestureDetector(
-                          onTap: () => _openGoalFormModal(),
-                          child: Container(
-                            width: 50,
-                            height: 50,
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFF38BDF8), Color(0xFF0284C7)],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFF0284C7).withValues(alpha: 0.45),
-                                  blurRadius: 14,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          Expanded(
+                            child: _GlassNavBarItem(
+                              icon: Icons.track_changes_rounded,
+                              label: 'Objetivos',
+                              isActive: _bottomTabIndex == 0,
+                              onTap: () {
+                                setState(() {
+                                  _bottomTabIndex = 0;
+                                  if (_activeCategoryFilter != 'Todas') {
+                                    _activeCategoryFilter = 'Todas';
+                                  }
+                                });
+                              },
                             ),
-                            child: const Icon(Icons.add_rounded, color: Colors.white, size: 28),
                           ),
-                        ),
-                        Expanded(
-                          child: _GlassNavBarItem(
-                            icon: Icons.settings_rounded,
-                            label: 'Configuración',
-                            isActive: _bottomTabIndex == 1,
-                            onTap: () => setState(() => _bottomTabIndex = 1),
+                          GestureDetector(
+                            onTap: () => _openGoalFormModal(),
+                            child: Container(
+                              width: 50,
+                              height: 50,
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [Color(0xFF38BDF8), Color(0xFF0284C7)],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFF0284C7).withValues(alpha: 0.45),
+                                    blurRadius: 14,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(Icons.add_rounded, color: Colors.white, size: 28),
+                            ),
                           ),
-                        ),
-                      ],
+                          Expanded(
+                            child: _GlassNavBarItem(
+                              icon: Icons.settings_rounded,
+                              label: 'Configuración',
+                              isActive: _bottomTabIndex == 1,
+                              onTap: () => setState(() => _bottomTabIndex = 1),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-        if (_confettiParticles.isNotEmpty)
-          IgnorePointer(
-            child: AnimatedBuilder(
-              animation: _confettiController,
-              builder: (_, __) => CustomPaint(
-                size: MediaQuery.of(context).size,
-                painter: _ConfettiPainter(
-                  particles: _confettiParticles,
-                  progress: _confettiController.value,
+          if (_confettiParticles.isNotEmpty)
+            IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _confettiController,
+                builder: (_, __) => CustomPaint(
+                  size: MediaQuery.of(context).size,
+                  painter: _ConfettiPainter(
+                    particles: _confettiParticles,
+                    progress: _confettiController.value,
+                  ),
                 ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -4691,6 +4757,7 @@ class _SettingsBodyView extends StatefulWidget {
   final String currencyCode;
   final bool hasPin;
   final bool biometricEnabled;
+  final int autoLockSeconds;
   final String autoCloudProvider;
   final String? lastCloudSyncText;
   final String? ratesLastUpdatedText;
@@ -4698,6 +4765,7 @@ class _SettingsBodyView extends StatefulWidget {
   final VoidCallback onRefreshRates;
   final ValueChanged<String> onChangeCurrency;
   final Future<void> Function(bool enabled) onToggleBiometric;
+  final Future<void> Function(int seconds) onChangeAutoLock;
   final Future<void> Function(String provider) onSelectCloudProvider;
   final Future<void> Function() onRestoreFromCloud;
   final VoidCallback onExportJson;
@@ -4711,6 +4779,7 @@ class _SettingsBodyView extends StatefulWidget {
     required this.currencyCode,
     required this.hasPin,
     required this.biometricEnabled,
+    required this.autoLockSeconds,
     required this.autoCloudProvider,
     required this.lastCloudSyncText,
     required this.ratesLastUpdatedText,
@@ -4718,6 +4787,7 @@ class _SettingsBodyView extends StatefulWidget {
     required this.onRefreshRates,
     required this.onChangeCurrency,
     required this.onToggleBiometric,
+    required this.onChangeAutoLock,
     required this.onSelectCloudProvider,
     required this.onRestoreFromCloud,
     required this.onExportJson,
@@ -4743,12 +4813,21 @@ class _SettingsBodyViewState extends State<_SettingsBodyView> {
     _provider = widget.autoCloudProvider;
   }
 
+  String _formatAutoLockLabel(int seconds) {
+    if (seconds == -1) return 'Desactivado (solo al abrir o bloquear manualmente)';
+    if (seconds == 0) return 'Al instante de salir de la app';
+    if (seconds < 60) return 'Tras $seconds segundos de inactividad o segundo plano';
+    final mins = seconds ~/ 60;
+    return 'Tras $mins ${mins == 1 ? 'minuto' : 'minutos'} de inactividad o segundo plano';
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final topSafe = MediaQuery.of(context).padding.top;
     final cardColor = isDark ? const Color(0xFF18181B) : Colors.white;
     final borderColor = isDark ? const Color(0xFF27272A) : const Color(0xFFE2E8F0);
+    const presetValues = [0, 30, 60, 300, 900, -1];
 
     return SafeArea(
       top: false,
@@ -4902,7 +4981,7 @@ class _SettingsBodyViewState extends State<_SettingsBodyView> {
                 ),
                 const SizedBox(height: 14),
 
-                // BLOQUE 3: PIN Y BIOMETRÍA
+                // BLOQUE 3: PIN, BIOMETRÍA Y BLOQUEO AUTOMÁTICO
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -4925,18 +5004,96 @@ class _SettingsBodyViewState extends State<_SettingsBodyView> {
                           ),
                         ],
                       ),
-                      if (widget.hasPin && !kIsWeb) ...[
-                        const SizedBox(height: 6),
-                        SwitchListTile(
+                      if (widget.hasPin) ...[
+                        if (!kIsWeb) ...[
+                          const SizedBox(height: 6),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: const Text('Face ID / Touch ID / Huella',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                            value: _bio,
+                            onChanged: (v) async {
+                              setState(() => _bio = v);
+                              await widget.onToggleBiometric(v);
+                            },
+                          ),
+                        ],
+                        const Divider(height: 16),
+                        ListTile(
                           contentPadding: EdgeInsets.zero,
                           dense: true,
-                          title: const Text('Face ID / Touch ID / Huella',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                          value: _bio,
-                          onChanged: (v) async {
-                            setState(() => _bio = v);
-                            await widget.onToggleBiometric(v);
-                          },
+                          leading: const Icon(Icons.timer_outlined, color: Color(0xFF38BDF8)),
+                          title: const Text(
+                            'Bloqueo automático',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            _formatAutoLockLabel(widget.autoLockSeconds),
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          trailing: DropdownButton<int>(
+                            value: presetValues.contains(widget.autoLockSeconds)
+                                ? widget.autoLockSeconds
+                                : -2,
+                            underline: const SizedBox(),
+                            items: [
+                              const DropdownMenuItem(value: 0, child: Text('Inmediato')),
+                              const DropdownMenuItem(value: 30, child: Text('30 seg')),
+                              const DropdownMenuItem(value: 60, child: Text('1 min')),
+                              const DropdownMenuItem(value: 300, child: Text('5 min')),
+                              const DropdownMenuItem(value: 900, child: Text('15 min')),
+                              const DropdownMenuItem(value: -1, child: Text('Nunca')),
+                              DropdownMenuItem(
+                                value: -2,
+                                child: Text(
+                                  !presetValues.contains(widget.autoLockSeconds)
+                                      ? '${widget.autoLockSeconds ~/ 60} min'
+                                      : 'Personalizado...',
+                                ),
+                              ),
+                            ],
+                            onChanged: (val) async {
+                              if (val == null) return;
+                              if (val == -2) {
+                                final controller = TextEditingController();
+                                final customMins = await showDialog<int>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('Intervalo personalizado'),
+                                    content: TextField(
+                                      controller: controller,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Minutos de espera',
+                                        hintText: 'Ej. 3',
+                                      ),
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx),
+                                        child: const Text('Cancelar'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () {
+                                          final parsed = int.tryParse(controller.text.trim());
+                                          if (parsed != null && parsed > 0) {
+                                            Navigator.pop(ctx, parsed * 60);
+                                          }
+                                        },
+                                        child: const Text('Guardar'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (customMins != null) {
+                                  await widget.onChangeAutoLock(customMins);
+                                }
+                              } else {
+                                await widget.onChangeAutoLock(val);
+                              }
+                            },
+                          ),
                         ),
                       ],
                       const SizedBox(height: 8),
