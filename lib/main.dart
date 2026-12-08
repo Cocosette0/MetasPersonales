@@ -2,9 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() async {
@@ -15,7 +19,7 @@ void main() async {
 }
 
 // ============================================================================
-// CONFIGURACIÓN GLOBAL DE CATEGORÍAS, SUBCATEGORÍAS Y DIVISAS
+// CONFIGURACIÓN GLOBAL DE CATEGORÍAS, SUBCATEGORÍAS, IMÁGENES Y DIVISAS
 // ============================================================================
 class CurrencyOption {
   final String code;
@@ -45,6 +49,18 @@ class CategoryConfig {
   });
 }
 
+class PresetImageOption {
+  final String key;
+  final String label;
+  final String url;
+
+  const PresetImageOption({
+    required this.key,
+    required this.label,
+    required this.url,
+  });
+}
+
 class AppConstants {
   static const List<CurrencyOption> currencies = [
     CurrencyOption(code: 'EUR', symbol: '€', label: 'EUR (€) — Euro', locale: 'es_ES'),
@@ -57,67 +73,91 @@ class AppConstants {
     CurrencyOption(code: 'GBP', symbol: '£', label: 'GBP (£) — Libra esterlina', locale: 'en_GB'),
   ];
 
+  // Imágenes predefinidas sincronizadas con la versión web
+  static const List<PresetImageOption> presetImages = [
+    PresetImageOption(
+      key: 'tech',
+      label: 'Tecnología',
+      url: 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?auto=format&fit=crop&w=800&q=80',
+    ),
+    PresetImageOption(
+      key: 'travel',
+      label: 'Viajes',
+      url: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=800&q=80',
+    ),
+    PresetImageOption(
+      key: 'car',
+      label: 'Vehículo',
+      url: 'https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?auto=format&fit=crop&w=800&q=80',
+    ),
+    PresetImageOption(
+      key: 'home',
+      label: 'Hogar',
+      url: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=800&q=80',
+    ),
+    PresetImageOption(
+      key: 'learn',
+      label: 'Aprender / Salud',
+      url: 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?auto=format&fit=crop&w=800&q=80',
+    ),
+  ];
+
   static const Map<String, CategoryConfig> categories = {
     'Económico': CategoryConfig(
       defaultType: 'financial',
       defaultUnit: '',
-      color: Color(0xFF10B981), // Verde esmeralda
+      color: Color(0xFF10B981),
       subcategories: ['Tecnología', 'Viajes', 'Vehículo', 'Hogar', 'Inversión y Emergencias', 'Moda y Otros'],
     ),
     'Salud': CategoryConfig(
       defaultType: 'units',
       defaultUnit: 'sesiones',
-      color: Color(0xFFEF4444), // Rojo coral
+      color: Color(0xFFEF4444),
       subcategories: ['Fitness y Deporte', 'Alimentación y Hábitos', 'Chequeos y Cuidado', 'Descanso y Bienestar'],
     ),
     'Aprender': CategoryConfig(
       defaultType: 'units',
       defaultUnit: 'módulos',
-      color: Color(0xFFF59E0B), // Amarillo / Ámbar
+      color: Color(0xFFF59E0B),
       subcategories: ['Idiomas', 'Programación y Tech', 'Lectura y Cursos', 'Habilidades Creativas'],
     ),
     'Hogar y Estilo de Vida': CategoryConfig(
       defaultType: 'units',
       defaultUnit: 'días',
-      color: Color(0xFF8B5CF6), // Violeta
+      color: Color(0xFF8B5CF6),
       subcategories: ['Organización y Orden', 'Rutinas Diarias', 'Jardinería y Espacios', 'Vida Sostenible'],
     ),
     'Carrera y Proyectos': CategoryConfig(
       defaultType: 'units',
       defaultUnit: 'hitos',
-      color: Color(0xFF3B82F6), // Azul
+      color: Color(0xFF3B82F6),
       subcategories: ['Emprendimiento', 'Portafolio y Marca', 'Certificaciones', 'Productividad'],
     ),
   };
 
   static const Map<String, Color> _subcategorySecondColors = {
-    // Económico (Verde + ...)
-    'Tecnología': Color(0xFF0284C7), // Verde con Azul
-    'Viajes': Color(0xFFEC4899), // Verde con Rosa
-    'Vehículo': Color(0xFFF59E0B), // Verde con Ámbar
-    'Hogar': Color(0xFF14B8A6), // Verde con Turquesa
-    'Inversión y Emergencias': Color(0xFF6366F1), // Verde con Índigo
-    'Moda y Otros': Color(0xFFA855F7), // Verde con Púrpura
-    // Salud (Rojo + ...)
-    'Fitness y Deporte': Color(0xFFF97316), // Rojo con Naranja
-    'Alimentación y Hábitos': Color(0xFF10B981), // Rojo con Verde
-    'Chequeos y Cuidado': Color(0xFF0EA5E9), // Rojo con Celeste
-    'Descanso y Bienestar': Color(0xFFA855F7), // Rojo con Púrpura
-    // Aprender (Amarillo + ...)
-    'Idiomas': Color(0xFF0EA5E9), // Amarillo con Azul
-    'Programación y Tech': Color(0xFF10B981), // Amarillo con Verde
-    'Lectura y Cursos': Color(0xFFF97316), // Amarillo con Naranja
-    'Habilidades Creativas': Color(0xFFEC4899), // Amarillo con Rosa
-    // Hogar y Estilo de Vida (Violeta + ...)
-    'Organización y Orden': Color(0xFF06B6D4), // Violeta con Cian
-    'Rutinas Diarias': Color(0xFFEC4899), // Violeta con Rosa
-    'Jardinería y Espacios': Color(0xFF10B981), // Violeta con Verde
-    'Vida Sostenible': Color(0xFF84CC16), // Violeta con Lima
-    // Carrera y Proyectos (Azul + ...)
-    'Emprendimiento': Color(0xFF10B981), // Azul con Verde
-    'Portafolio y Marca': Color(0xFFEC4899), // Azul con Rosa
-    'Certificaciones': Color(0xFFF59E0B), // Azul con Amarillo
-    'Productividad': Color(0xFF8B5CF6), // Azul con Violeta
+    'Tecnología': Color(0xFF0284C7),
+    'Viajes': Color(0xFFEC4899),
+    'Vehículo': Color(0xFFF59E0B),
+    'Hogar': Color(0xFF14B8A6),
+    'Inversión y Emergencias': Color(0xFF6366F1),
+    'Moda y Otros': Color(0xFFA855F7),
+    'Fitness y Deporte': Color(0xFFF97316),
+    'Alimentación y Hábitos': Color(0xFF10B981),
+    'Chequeos y Cuidado': Color(0xFF0EA5E9),
+    'Descanso y Bienestar': Color(0xFFA855F7),
+    'Idiomas': Color(0xFF0EA5E9),
+    'Programación y Tech': Color(0xFF10B981),
+    'Lectura y Cursos': Color(0xFFF97316),
+    'Habilidades Creativas': Color(0xFFEC4899),
+    'Organización y Orden': Color(0xFF06B6D4),
+    'Rutinas Diarias': Color(0xFFEC4899),
+    'Jardinería y Espacios': Color(0xFF10B981),
+    'Vida Sostenible': Color(0xFF84CC16),
+    'Emprendimiento': Color(0xFF10B981),
+    'Portafolio y Marca': Color(0xFFEC4899),
+    'Certificaciones': Color(0xFFF59E0B),
+    'Productividad': Color(0xFF8B5CF6),
   };
 
   static Color getCategoryColor(String category) {
@@ -130,7 +170,6 @@ class AppConstants {
     if (mappedSecondary != null) {
       return [primary, mappedSecondary];
     }
-    // Fallback dinámico si el usuario escribió una subcategoría personalizada ("Otra...")
     const accents = [
       Color(0xFF0284C7),
       Color(0xFFEC4899),
@@ -164,7 +203,7 @@ class AppConstants {
 }
 
 // ============================================================================
-// MODELOS DE DATOS
+// MODELOS DE DATOS (COMPATIBLES CON WEB JSON Y MÓVIL)
 // ============================================================================
 class GoalTransaction {
   final String id;
@@ -202,7 +241,9 @@ class GoalModel {
   String goalType; // 'financial' | 'units'
   String unit;
   double price;
-  String? imagePath; // Ruta local en el dispositivo
+  bool pinned;
+  String? imagePath; // Ruta local en dispositivo
+  String? imageUrl; // URL predefinida o DataURL sincronizada con Web
   String iconKey;
   List<GoalTransaction> transactions;
 
@@ -214,7 +255,9 @@ class GoalModel {
     required this.goalType,
     required this.unit,
     required this.price,
+    this.pinned = false,
     this.imagePath,
+    this.imageUrl,
     this.iconKey = 'tech',
     required this.transactions,
   });
@@ -226,7 +269,6 @@ class GoalModel {
 
   double get remainingAmount => math.max(0.0, price - savedAmount);
 
-  // Porcentaje truncado a 2 decimales SIN redondear (0,00% a 100,00%)
   double get truncatedPercent {
     if (price <= 0) return 0.0;
     final raw = (savedAmount / price) * 100.0;
@@ -241,50 +283,77 @@ class GoalModel {
 
   bool get isCompleted => savedAmount >= price && price > 0;
 
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'category': category,
-        'subcategory': subcategory,
-        'goalType': goalType,
-        'unit': unit,
-        'price': price,
-        'imagePath': imagePath,
-        'iconKey': iconKey,
-        'transactions': transactions.map((t) => t.toJson()).toList(),
-      };
+  Map<String, dynamic> toJson({bool includeBase64Image = false}) {
+    String? webCompatibleImage = imageUrl;
+    if (includeBase64Image && imagePath != null && imagePath!.isNotEmpty) {
+      final f = File(imagePath!);
+      if (f.existsSync()) {
+        try {
+          final bytes = f.readAsBytesSync();
+          webCompatibleImage = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+        } catch (_) {}
+      }
+    }
+    webCompatibleImage ??= AppConstants.presetImages.first.url;
 
-  factory GoalModel.fromJson(Map<String, dynamic> json) => GoalModel(
-        id: json['id']?.toString() ?? DateTime.now().millisecondsSinceEpoch.toString(),
-        title: json['title']?.toString() ?? 'Objetivo',
-        category: json['category']?.toString() ?? 'Económico',
-        subcategory: json['subcategory']?.toString() ?? 'Tecnología',
-        goalType: json['goalType'] == 'units' ? 'units' : 'financial',
-        unit: json['unit']?.toString() ?? '',
-        price: math.max(0.01, (json['price'] as num?)?.toDouble() ?? 100.0),
-        imagePath: json['imagePath']?.toString(),
-        iconKey: json['iconKey']?.toString() ?? 'tech',
-        transactions: (json['transactions'] as List<dynamic>?)
-                ?.map((e) => GoalTransaction.fromJson(e as Map<String, dynamic>))
-                .toList() ??
-            [],
-      );
+    return {
+      'id': id,
+      'title': title,
+      'category': category,
+      'subcategory': subcategory,
+      'goalType': goalType,
+      'unit': unit,
+      'price': price,
+      'pinned': pinned,
+      'image': webCompatibleImage,
+      'imageUrl': imageUrl,
+      'imagePath': imagePath,
+      'iconKey': iconKey,
+      'transactions': transactions.map((t) => t.toJson()).toList(),
+    };
+  }
+
+  factory GoalModel.fromJson(Map<String, dynamic> json) {
+    final rawWebImg = json['image']?.toString() ?? json['imageUrl']?.toString();
+    final rawLocalPath = json['imagePath']?.toString();
+    return GoalModel(
+      id: json['id']?.toString() ?? DateTime.now().millisecondsSinceEpoch.toString(),
+      title: json['title']?.toString() ?? 'Objetivo',
+      category: json['category']?.toString() ?? 'Económico',
+      subcategory: json['subcategory']?.toString() ?? 'Tecnología',
+      goalType: json['goalType'] == 'units' ? 'units' : 'financial',
+      unit: json['unit']?.toString() ?? '',
+      price: math.max(0.01, (json['price'] as num?)?.toDouble() ?? 100.0),
+      pinned: json['pinned'] == true,
+      imagePath: rawLocalPath,
+      imageUrl: rawWebImg,
+      iconKey: json['iconKey']?.toString() ?? 'tech',
+      transactions: (json['transactions'] as List<dynamic>?)
+              ?.map((e) => GoalTransaction.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+    );
+  }
 }
 
 // ============================================================================
-// ESTADO Y PERSISTENCIA LOCAL (SHARED PREFERENCES)
+// ESTADO Y PERSISTENCIA LOCAL + EXPORTACIÓN/SINCRONIZACIÓN JSON Y CSV
 // ============================================================================
+enum CardSizeMode { large, medium, small }
+
 class GoalsStore extends ChangeNotifier {
   static const String _kGoalsKey = 'aether_flutter_goals_v1';
   static const String _kThemeKey = 'aether_flutter_dark_v1';
   static const String _kCurrencyKey = 'aether_flutter_currency_v1';
   static const String _kOnboardedKey = 'aether_flutter_onboarded_v1';
+  static const String _kCardSizeKey = 'aether_flutter_card_size_v1';
 
   late SharedPreferences _prefs;
   List<GoalModel> goals = [];
   bool isDarkMode = true;
   String currencyCode = 'EUR';
   bool isOnboarded = false;
+  CardSizeMode cardSizeMode = CardSizeMode.large;
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
@@ -292,11 +361,21 @@ class GoalsStore extends ChangeNotifier {
     currencyCode = _prefs.getString(_kCurrencyKey) ?? 'EUR';
     isOnboarded = _prefs.getBool(_kOnboardedKey) ?? false;
 
+    final savedSize = _prefs.getString(_kCardSizeKey);
+    if (savedSize == 'small') {
+      cardSizeMode = CardSizeMode.small;
+    } else if (savedSize == 'medium') {
+      cardSizeMode = CardSizeMode.medium;
+    } else {
+      cardSizeMode = CardSizeMode.large;
+    }
+
     final rawGoals = _prefs.getString(_kGoalsKey);
     if (rawGoals != null && rawGoals.isNotEmpty) {
       try {
         final List<dynamic> decoded = jsonDecode(rawGoals);
         goals = decoded.map((e) => GoalModel.fromJson(e as Map<String, dynamic>)).toList();
+        _sortPreservingPinned();
       } catch (_) {
         goals = [];
       }
@@ -309,6 +388,41 @@ class GoalsStore extends ChangeNotifier {
   Future<void> _saveGoals() async {
     final encoded = jsonEncode(goals.map((g) => g.toJson()).toList());
     await _prefs.setString(_kGoalsKey, encoded);
+  }
+
+  void _sortPreservingPinned() {
+    final pinned = goals.where((g) => g.pinned).toList();
+    final unpinned = goals.where((g) => !g.pinned).toList();
+    goals = [...pinned, ...unpinned];
+  }
+
+  Future<void> setCardSize(CardSizeMode mode) async {
+    cardSizeMode = mode;
+    await _prefs.setString(_kCardSizeKey, mode.name);
+    notifyListeners();
+  }
+
+  Future<void> togglePinGoal(String goalId) async {
+    final idx = goals.indexWhere((g) => g.id == goalId);
+    if (idx == -1) return;
+    goals[idx].pinned = !goals[idx].pinned;
+    _sortPreservingPinned();
+    await _saveGoals();
+    notifyListeners();
+  }
+
+  Future<bool> moveGoalPosition(String goalId, int delta) async {
+    final idx = goals.indexWhere((g) => g.id == goalId);
+    if (idx == -1) return false;
+    final targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= goals.length) return false;
+    if (goals[idx].pinned != goals[targetIdx].pinned) return false;
+
+    final item = goals.removeAt(idx);
+    goals.insert(targetIdx, item);
+    await _saveGoals();
+    notifyListeners();
+    return true;
   }
 
   Future<void> toggleTheme() async {
@@ -345,10 +459,145 @@ class GoalsStore extends ChangeNotifier {
     await _prefs.remove(_kGoalsKey);
     await _prefs.remove(_kCurrencyKey);
     await _prefs.remove(_kOnboardedKey);
+    await _prefs.remove(_kCardSizeKey);
     goals = [];
     currencyCode = 'EUR';
+    cardSizeMode = CardSizeMode.large;
     isOnboarded = false;
     notifyListeners();
+  }
+
+  // Exporta un respaldo JSON 100% compatible con la Web Local y el Móvil
+  String buildSyncJsonString() {
+    final payload = {
+      'app': 'Metas Personales',
+      'version': 2,
+      'exportedAt': DateTime.now().toIso8601String(),
+      'currency': currencyCode,
+      'cardSize': cardSizeMode.name,
+      'goals': goals.map((g) => g.toJson(includeBase64Image: true)).toList(),
+    };
+    return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  Future<void> exportAndShareBackupJson() async {
+    final jsonStr = buildSyncJsonString();
+    final dir = await getTemporaryDirectory();
+    final dateTag = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final file = File('${dir.path}/metas-personales-respaldo-$dateTag.json');
+    await file.writeAsString(jsonStr, flush: true);
+    await Share.shareXFiles(
+      [XFile(file.path, mimeType: 'application/json')],
+      subject: 'Respaldo Metas Personales ($dateTag)',
+    );
+  }
+
+  Future<int> importBackupFromJsonString(String rawJson) async {
+    final dynamic decoded = jsonDecode(rawJson);
+    List<dynamic>? rawGoals;
+    if (decoded is List) {
+      rawGoals = decoded;
+    } else if (decoded is Map<String, dynamic>) {
+      rawGoals = decoded['goals'] as List<dynamic>?;
+      final importedCurrency = decoded['currency']?.toString();
+      if (importedCurrency != null && AppConstants.currencies.any((c) => c.code == importedCurrency)) {
+        currencyCode = importedCurrency;
+        await _prefs.setString(_kCurrencyKey, currencyCode);
+      }
+      final importedSize = decoded['cardSize']?.toString();
+      if (importedSize == 'small') {
+        cardSizeMode = CardSizeMode.small;
+        await _prefs.setString(_kCardSizeKey, 'small');
+      } else if (importedSize == 'medium') {
+        cardSizeMode = CardSizeMode.medium;
+        await _prefs.setString(_kCardSizeKey, 'medium');
+      } else if (importedSize == 'large') {
+        cardSizeMode = CardSizeMode.large;
+        await _prefs.setString(_kCardSizeKey, 'large');
+      }
+    }
+
+    if (rawGoals == null) {
+      throw const FormatException('Estructura de JSON no válida');
+    }
+
+    final dir = await getApplicationDocumentsDirectory();
+    final List<GoalModel> parsedGoals = [];
+
+    for (final item in rawGoals) {
+      if (item is! Map<String, dynamic>) continue;
+      final goal = GoalModel.fromJson(item);
+
+      // Si viene una foto embebida en base64 desde la app web, la guardamos localmente en el móvil
+      final imgStr = goal.imageUrl ?? '';
+      if (imgStr.startsWith('data:image/') && imgStr.contains(',')) {
+        try {
+          final base64Part = imgStr.split(',').last;
+          final bytes = base64Decode(base64Part);
+          final localImgFile = File('${dir.path}/goal_img_${goal.id}.jpg');
+          await localImgFile.writeAsBytes(bytes, flush: true);
+          goal.imagePath = localImgFile.path;
+        } catch (_) {}
+      }
+
+      parsedGoals.add(goal);
+    }
+
+    goals = parsedGoals;
+    _sortPreservingPinned();
+    isOnboarded = true;
+    await _prefs.setBool(_kOnboardedKey, true);
+    await _saveGoals();
+    notifyListeners();
+    return goals.length;
+  }
+
+  // Exporta el historial de una meta en formato Hoja de Cálculo (.CSV)
+  Future<void> exportGoalHistoryCsv(GoalModel goal) async {
+    const sep = ';';
+    String esc(Object? v) => '"${(v ?? '').toString().replaceAll('"', '""')}"';
+
+    final lines = <String>[
+      ['Meta', goal.title].map(esc).join(sep),
+      ['Categoría', goal.category].map(esc).join(sep),
+      ['Subcategoría', goal.subcategory].map(esc).join(sep),
+      [
+        'Tipo',
+        goal.goalType == 'units' ? 'Unidades (${goal.unit.isEmpty ? 'unidades' : goal.unit})' : 'Económico ($currencyCode)'
+      ].map(esc).join(sep),
+      ['Meta Total', goal.price].map(esc).join(sep),
+      ['Total Avanzado', goal.savedAmount].map(esc).join(sep),
+      ['Monto Faltante', goal.remainingAmount].map(esc).join(sep),
+      ['Progreso', formatPercent(goal.truncatedPercent)].map(esc).join(sep),
+      '',
+      ['Fecha', 'Tipo', 'Concepto', 'Importe / Cantidad', 'Monto Faltante Acumulado'].map(esc).join(sep),
+    ];
+
+    final chronological = [...goal.transactions]..sort((a, b) => a.date.compareTo(b.date));
+    double running = 0;
+    for (final tx in chronological) {
+      running += tx.amount;
+      final remAfter = math.max(0.0, goal.price - running);
+      lines.add([
+        tx.date,
+        tx.amount >= 0 ? 'Aumento' : 'Retiro / Ajuste',
+        tx.note.isEmpty ? (tx.amount >= 0 ? 'Avance registrado' : 'Ajuste / retiro') : tx.note,
+        tx.amount,
+        remAfter,
+      ].map(esc).join(sep));
+    }
+
+    final csvBody = '\uFEFF${lines.join('\r\n')}';
+    final dir = await getTemporaryDirectory();
+    final slug = goal.title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-');
+    final dateTag = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final file = File('${dir.path}/historial-$slug-$dateTag.csv');
+    await file.writeAsString(csvBody, flush: true);
+
+    await Share.shareXFiles(
+      [XFile(file.path, mimeType: 'text/csv')],
+      subject: 'Historial ${goal.title} ($dateTag)',
+    );
   }
 
   String formatCurrency(double amount, [String? overrideCode]) {
@@ -387,7 +636,9 @@ class GoalsStore extends ChangeNotifier {
   }
 
   Future<void> addGoal(GoalModel goal) async {
-    goals.insert(0, goal);
+    // Las nuevas metas se añaden hacia abajo (debajo de las fijadas y existentes)
+    goals.add(goal);
+    _sortPreservingPinned();
     await _saveGoals();
     notifyListeners();
   }
@@ -396,6 +647,7 @@ class GoalsStore extends ChangeNotifier {
     final idx = goals.indexWhere((g) => g.id == updated.id);
     if (idx != -1) {
       goals[idx] = updated;
+      _sortPreservingPinned();
       await _saveGoals();
       notifyListeners();
     }
@@ -459,6 +711,8 @@ class GoalsStore extends ChangeNotifier {
         goalType: 'financial',
         unit: '',
         price: 2600,
+        pinned: true,
+        imageUrl: AppConstants.presetImages[0].url,
         iconKey: 'tech',
         transactions: [
           GoalTransaction(id: 'tx-101', date: '2026-10-05', amount: 850, note: 'Ahorro inicial'),
@@ -474,6 +728,8 @@ class GoalsStore extends ChangeNotifier {
         goalType: 'financial',
         unit: '',
         price: 3500,
+        pinned: false,
+        imageUrl: AppConstants.presetImages[1].url,
         iconKey: 'travel',
         transactions: [
           GoalTransaction(id: 'tx-201', date: '2026-09-15', amount: 1000, note: 'Fondo vacaciones'),
@@ -488,6 +744,8 @@ class GoalsStore extends ChangeNotifier {
         goalType: 'units',
         unit: 'módulos',
         price: 24,
+        pinned: false,
+        imageUrl: AppConstants.presetImages[4].url,
         iconKey: 'learn',
         transactions: [
           GoalTransaction(id: 'tx-301', date: '2026-10-02', amount: 6, note: 'Gramática básica'),
@@ -600,13 +858,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Organiza tus objetivos financieros, de salud, aprendizaje o proyectos personales con seguimiento visual y memoria local.',
+                    'Organiza tus objetivos financieros, de salud, aprendizaje o proyectos personales con seguimiento visual y sincronización local.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 14, color: cs.onSurfaceVariant),
                   ),
                   const SizedBox(height: 28),
 
-                  // Paso 1: Divisa
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -653,7 +910,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   ),
                   const SizedBox(height: 18),
 
-                  // Paso 2: Modo de inicio
                   Text(
                     '2. ¿CÓMO QUIERES EMPEZAR?',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: cs.onSurfaceVariant),
@@ -661,7 +917,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   const SizedBox(height: 10),
                   _OnboardingChoiceTile(
                     title: 'Con metas de ejemplo',
-                    subtitle: 'Explora 3 objetivos listos para probar y editar.',
+                    subtitle: 'Explora 3 objetivos con fotos listos para probar y editar.',
                     selected: _withSamples,
                     onTap: () => setState(() => _withSamples = true),
                   ),
@@ -750,7 +1006,75 @@ class _OnboardingChoiceTile extends StatelessWidget {
 }
 
 // ============================================================================
-// PANTALLA PRINCIPAL (DASHBOARD + BARRA INFERIOR TRANSLÚCIDA ESTILO iOS)
+// DELEGADO PARA CABECERA FIJA CON LOS 3 CUADROS DE RESUMEN GLOBAL
+// ============================================================================
+class _StickySummaryHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final GoalsStore store;
+  final Color bgColor;
+  final Color borderColor;
+
+  _StickySummaryHeaderDelegate({
+    required this.store,
+    required this.bgColor,
+    required this.borderColor,
+  });
+
+  @override
+  double get minExtent => 84;
+
+  @override
+  double get maxExtent => 84;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      decoration: BoxDecoration(
+        color: bgColor,
+        border: Border(
+          bottom: BorderSide(
+            color: overlapsContent ? borderColor : borderColor.withOpacity(0.35),
+            width: 0.8,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _SummaryCard(
+              title: 'AHORRADO',
+              value: store.formatCurrency(store.totalFinancialSaved),
+              valueColor: const Color(0xFF10B981),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _SummaryCard(
+              title: 'META GLOBAL',
+              value: store.formatCurrency(store.totalFinancialTarget),
+              valueColor: cs.onSurface,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _SummaryCard(
+              title: 'PROGRESO',
+              value: store.formatPercent(store.globalPercent),
+              valueColor: const Color(0xFF0EA5E9),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _StickySummaryHeaderDelegate oldDelegate) => true;
+}
+
+// ============================================================================
+// PANTALLA PRINCIPAL (DASHBOARD + CUADROS FIJOS + 3 TAMAÑOS + PIN + ORDEN)
 // ============================================================================
 class DashboardScreen extends StatefulWidget {
   final GoalsStore store;
@@ -762,12 +1086,14 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   String _selectedCategory = 'Todas';
+  bool _isReorderMode = false;
 
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = Theme.of(context).scaffoldBackgroundColor;
     final categories = ['Todas', ...AppConstants.categories.keys];
 
     final filteredGoals = _selectedCategory == 'Todas'
@@ -777,49 +1103,107 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Scaffold(
       extendBody: true,
       appBar: AppBar(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        backgroundColor: bgColor,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 16,
         title: const Text(
-          'Objetivos Personales',
+          'Metas Personales',
           style: TextStyle(fontWeight: FontWeight.w800, fontSize: 22),
         ),
       ),
       body: CustomScrollView(
         slivers: [
+          // Cuadros de Resumen Global FIJOS (no hacen scroll)
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: _StickySummaryHeaderDelegate(
+              store: store,
+              bgColor: bgColor,
+              borderColor: cs.outlineVariant,
+            ),
+          ),
+
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                // Resumen Global
+                // Barra de controles: 3 tamaños de tarjeta + botón Ordenar
                 Row(
                   children: [
-                    Expanded(
-                      child: _SummaryCard(
-                        title: 'AHORRADO',
-                        value: store.formatCurrency(store.totalFinancialSaved),
-                        valueColor: const Color(0xFF10B981),
+                    // Selector de 3 tamaños: Grande | Mediana | Pequeña (2 columnas)
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest.withOpacity(0.5),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _SizeTogglePill(
+                            icon: Icons.crop_landscape_rounded,
+                            label: 'Grande',
+                            selected: store.cardSizeMode == CardSizeMode.large,
+                            onTap: () => store.setCardSize(CardSizeMode.large),
+                          ),
+                          _SizeTogglePill(
+                            icon: Icons.view_agenda_outlined,
+                            label: 'Mediana',
+                            selected: store.cardSizeMode == CardSizeMode.medium,
+                            onTap: () => store.setCardSize(CardSizeMode.medium),
+                          ),
+                          _SizeTogglePill(
+                            icon: Icons.grid_view_rounded,
+                            label: 'Pequeña',
+                            selected: store.cardSizeMode == CardSizeMode.small,
+                            onTap: () => store.setCardSize(CardSizeMode.small),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _SummaryCard(
-                        title: 'META GLOBAL',
-                        value: store.formatCurrency(store.totalFinancialTarget),
-                        valueColor: cs.onSurface,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _SummaryCard(
-                        title: 'PROGRESO',
-                        value: store.formatPercent(store.globalPercent),
-                        valueColor: const Color(0xFF0EA5E9),
+                    const Spacer(),
+                    // Botón Modo Ordenar
+                    InkWell(
+                      onTap: () => setState(() => _isReorderMode = !_isReorderMode),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: _isReorderMode
+                              ? const Color(0xFF0284C7)
+                              : cs.surfaceContainerHighest.withOpacity(0.5),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _isReorderMode
+                                ? const Color(0xFF38BDF8)
+                                : cs.outlineVariant.withOpacity(0.35),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _isReorderMode ? Icons.check_rounded : Icons.swap_vert_rounded,
+                              size: 16,
+                              color: _isReorderMode ? Colors.white : const Color(0xFF0EA5E9),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _isReorderMode ? 'Listo' : 'Ordenar',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _isReorderMode ? Colors.white : cs.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
 
                 // Filtros de Categoría
                 SizedBox(
@@ -863,18 +1247,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     },
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
 
-                // Tarjetas de Objetivos o Estado Vacío
+                // Tarjetas de Objetivos (1 columna en Grande/Mediana, Cuadrícula 2 columnas en Pequeña)
                 if (filteredGoals.isEmpty)
                   _EmptyGoalsCard(onCreateTap: () => _openGoalForm(context))
+                else if (store.cardSizeMode == CardSizeMode.small)
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 10,
+                      mainAxisSpacing: 10,
+                      childAspectRatio: 0.78,
+                    ),
+                    itemCount: filteredGoals.length,
+                    itemBuilder: (context, index) {
+                      final goal = filteredGoals[index];
+                      return _GoalCard(
+                        goal: goal,
+                        store: store,
+                        sizeMode: CardSizeMode.small,
+                        isReorderMode: _isReorderMode,
+                        canMoveUp: index > 0 && filteredGoals[index - 1].pinned == goal.pinned,
+                        canMoveDown:
+                            index < filteredGoals.length - 1 && filteredGoals[index + 1].pinned == goal.pinned,
+                        onMoveUp: () => store.moveGoalPosition(goal.id, -1),
+                        onMoveDown: () => store.moveGoalPosition(goal.id, 1),
+                        onTogglePin: () => store.togglePinGoal(goal.id),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => GoalDetailScreen(store: store, goalId: goal.id),
+                          ),
+                        ),
+                        onEdit: () => _openGoalForm(context, existingGoal: goal),
+                        onDelete: () => _confirmDeleteGoal(context, goal),
+                      );
+                    },
+                  )
                 else
-                  ...filteredGoals.map(
-                    (goal) => Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
+                  ...List.generate(filteredGoals.length, (index) {
+                    final goal = filteredGoals[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
                       child: _GoalCard(
                         goal: goal,
                         store: store,
+                        sizeMode: store.cardSizeMode,
+                        isReorderMode: _isReorderMode,
+                        canMoveUp: index > 0 && filteredGoals[index - 1].pinned == goal.pinned,
+                        canMoveDown:
+                            index < filteredGoals.length - 1 && filteredGoals[index + 1].pinned == goal.pinned,
+                        onMoveUp: () => store.moveGoalPosition(goal.id, -1),
+                        onMoveDown: () => store.moveGoalPosition(goal.id, 1),
+                        onTogglePin: () => store.togglePinGoal(goal.id),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => GoalDetailScreen(store: store, goalId: goal.id),
@@ -883,8 +1310,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         onEdit: () => _openGoalForm(context, existingGoal: goal),
                         onDelete: () => _confirmDeleteGoal(context, goal),
                       ),
-                    ),
-                  ),
+                    );
+                  }),
               ]),
             ),
           ),
@@ -898,7 +1325,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
             child: Container(
               height: 68,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
                 color: isDark
                     ? const Color(0xFF18181B).withOpacity(0.62)
@@ -928,12 +1355,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onTap: () {},
                     ),
                   ),
-                  Expanded(
-                    child: _GlassNavBarItem(
-                      icon: Icons.add_circle_rounded,
-                      label: 'Añadir nuevo',
-                      isHighlighted: true,
+                  // Botón '+' solo icono bien estético (sin texto)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: GestureDetector(
                       onTap: () => _openGoalForm(context),
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF38BDF8), Color(0xFF2563EB)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(18),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF0284C7).withOpacity(0.45),
+                              blurRadius: 14,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                          border: Border.all(color: Colors.white.withOpacity(0.25), width: 1),
+                        ),
+                        child: const Icon(Icons.add_rounded, size: 28, color: Colors.white),
+                      ),
                     ),
                   ),
                   Expanded(
@@ -998,61 +1445,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
-class _GlassNavBarItem extends StatelessWidget {
+class _SizeTogglePill extends StatelessWidget {
   final IconData icon;
   final String label;
-  final bool isActive;
-  final bool isHighlighted;
+  final bool selected;
   final VoidCallback onTap;
 
-  const _GlassNavBarItem({
+  const _SizeTogglePill({
     required this.icon,
     required this.label,
-    this.isActive = false,
-    this.isHighlighted = false,
+    required this.selected,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-
-    if (isHighlighted) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-        child: Material(
-          color: const Color(0xFF0284C7),
-          borderRadius: BorderRadius.circular(20),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(20),
-            child: Center(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 19, color: Colors.white),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ],
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(11),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF0284C7) : Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: selected ? Colors.white : cs.onSurfaceVariant),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: selected ? Colors.white : cs.onSurfaceVariant,
               ),
             ),
-          ),
+          ],
         ),
-      );
-    }
+      ),
+    );
+  }
+}
 
+class _GlassNavBarItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  const _GlassNavBarItem({
+    required this.icon,
+    required this.label,
+    this.isActive = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final color = isActive ? const Color(0xFF38BDF8) : cs.onSurfaceVariant;
     return InkWell(
       onTap: onTap,
@@ -1089,20 +1542,21 @@ class _SummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHighest.withOpacity(0.45),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(title, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: cs.onSurfaceVariant)),
-          const SizedBox(height: 4),
+          Text(title, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: cs.onSurfaceVariant)),
+          const SizedBox(height: 3),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: valueColor)),
+            child: Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: valueColor)),
           ),
         ],
       ),
@@ -1131,7 +1585,7 @@ class _EmptyGoalsCard extends StatelessWidget {
           const Text('Aún no tienes objetivos aquí', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           Text(
-            'Toca "Añadir nuevo" en la barra inferior para crear tu primer objetivo con foto, categoría y meta.',
+            'Toca el botón "+" en la barra inferior para crear tu primer objetivo con foto, categoría y meta.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
           ),
@@ -1149,11 +1603,18 @@ class _EmptyGoalsCard extends StatelessWidget {
 }
 
 // ============================================================================
-// TARJETA DE OBJETIVO EN LA PÁGINA PRINCIPAL
+// TARJETA DE OBJETIVO EN LA PÁGINA PRINCIPAL (3 TAMAÑOS + PIN + ORDEN)
 // ============================================================================
 class _GoalCard extends StatelessWidget {
   final GoalModel goal;
   final GoalsStore store;
+  final CardSizeMode sizeMode;
+  final bool isReorderMode;
+  final bool canMoveUp;
+  final bool canMoveDown;
+  final VoidCallback onMoveUp;
+  final VoidCallback onMoveDown;
+  final VoidCallback onTogglePin;
   final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -1161,6 +1622,13 @@ class _GoalCard extends StatelessWidget {
   const _GoalCard({
     required this.goal,
     required this.store,
+    required this.sizeMode,
+    required this.isReorderMode,
+    required this.canMoveUp,
+    required this.canMoveDown,
+    required this.onMoveUp,
+    required this.onMoveDown,
+    required this.onTogglePin,
     required this.onTap,
     required this.onEdit,
     required this.onDelete,
@@ -1172,28 +1640,37 @@ class _GoalCard extends StatelessWidget {
     final pct = goal.truncatedPercent;
     final catColor = AppConstants.getCategoryColor(goal.category);
     final subGradient = AppConstants.getSubcategoryGradient(goal.category, goal.subcategory);
+    final isSmall = sizeMode == CardSizeMode.small;
+    final isMedium = sizeMode == CardSizeMode.medium;
+
+    final bannerHeight = isSmall ? 84.0 : (isMedium ? 105.0 : 150.0);
 
     return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(24),
+      onTap: isReorderMode ? null : onTap,
+      borderRadius: BorderRadius.circular(isSmall ? 18 : 24),
       child: Container(
         decoration: BoxDecoration(
           color: cs.surfaceContainerHighest.withOpacity(0.4),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: catColor.withOpacity(0.35)),
+          borderRadius: BorderRadius.circular(isSmall ? 18 : 24),
+          border: Border.all(
+            color: goal.pinned
+                ? const Color(0xFFF59E0B).withOpacity(0.75)
+                : (_isReorderBorder(isReorderMode, catColor)),
+            width: goal.pinned || isReorderMode ? 1.5 : 1,
+          ),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Banner de Imagen / Icono
             SizedBox(
-              height: 150,
+              height: bannerHeight,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
                   GoalImageBanner(
                     imagePath: goal.imagePath,
+                    imageUrl: goal.imageUrl,
                     iconKey: goal.iconKey,
                     gradientColors: subGradient,
                   ),
@@ -1202,51 +1679,95 @@ class _GoalCard extends StatelessWidget {
                       gradient: LinearGradient(
                         begin: Alignment.bottomCenter,
                         end: Alignment.topCenter,
-                        colors: [Colors.black.withOpacity(0.75), Colors.transparent],
+                        colors: [Colors.black.withOpacity(0.76), Colors.transparent],
                       ),
                     ),
                   ),
+                  // Botones superiores: Fijar / Ordenar / Editar / Eliminar
                   Positioned(
-                    top: 10,
-                    right: 10,
+                    top: 6,
+                    right: 6,
                     child: Row(
-                      children: [
-                        _MiniIconBtn(icon: Icons.edit_rounded, onTap: onEdit),
-                        const SizedBox(width: 6),
-                        _MiniIconBtn(icon: Icons.delete_outline_rounded, onTap: onDelete),
-                      ],
+                      mainAxisSize: MainAxisSize.min,
+                      children: isReorderMode
+                          ? [
+                              _MiniIconBtn(
+                                icon: Icons.keyboard_arrow_up_rounded,
+                                bg: canMoveUp ? const Color(0xFF0284C7) : Colors.black38,
+                                onTap: canMoveUp ? onMoveUp : () {},
+                              ),
+                              const SizedBox(width: 4),
+                              _MiniIconBtn(
+                                icon: Icons.keyboard_arrow_down_rounded,
+                                bg: canMoveDown ? const Color(0xFF0284C7) : Colors.black38,
+                                onTap: canMoveDown ? onMoveDown : () {},
+                              ),
+                            ]
+                          : [
+                              _MiniIconBtn(
+                                icon: goal.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                                bg: goal.pinned ? const Color(0xFFF59E0B) : Colors.black54,
+                                fg: goal.pinned ? Colors.black : Colors.white,
+                                onTap: onTogglePin,
+                              ),
+                              if (!isSmall) ...[
+                                const SizedBox(width: 5),
+                                _MiniIconBtn(icon: Icons.edit_rounded, onTap: onEdit),
+                                const SizedBox(width: 5),
+                                _MiniIconBtn(icon: Icons.delete_outline_rounded, onTap: onDelete),
+                              ],
+                            ],
                     ),
                   ),
+                  // Etiquetas y Porcentaje
                   Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 10,
+                    left: 8,
+                    right: 8,
+                    bottom: 6,
                     child: Row(
                       children: [
-                        _TagPill(
-                          text: goal.category,
-                          bg: catColor.withOpacity(0.92),
-                          fg: catColor.computeLuminance() > 0.55 ? Colors.black : Colors.white,
-                        ),
-                        const SizedBox(width: 6),
-                        if (goal.subcategory.isNotEmpty)
-                          Flexible(
-                            child: _GradientTagPill(
-                              text: goal.subcategory,
-                              colors: subGradient,
+                        if (goal.pinned && isSmall)
+                          Container(
+                            margin: const EdgeInsets.only(right: 4),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF59E0B),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'Fijado',
+                              style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Colors.black),
                             ),
                           ),
-                        const SizedBox(width: 6),
+                        if (!isSmall) ...[
+                          _TagPill(
+                            text: goal.category,
+                            bg: catColor.withOpacity(0.92),
+                            fg: catColor.computeLuminance() > 0.55 ? Colors.black : Colors.white,
+                          ),
+                          const SizedBox(width: 5),
+                          if (goal.subcategory.isNotEmpty)
+                            Flexible(
+                              child: _GradientTagPill(
+                                text: goal.subcategory,
+                                colors: subGradient,
+                              ),
+                            ),
+                        ],
+                        const Spacer(),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isSmall ? 7 : 10,
+                            vertical: isSmall ? 3 : 5,
+                          ),
                           decoration: BoxDecoration(
                             color: goal.isCompleted ? const Color(0xFF10B981) : cs.surface.withOpacity(0.92),
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             store.formatPercent(pct),
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: isSmall ? 10.5 : 12,
                               fontWeight: FontWeight.w800,
                               color: goal.isCompleted ? Colors.black : cs.onSurface,
                             ),
@@ -1259,11 +1780,11 @@ class _GoalCard extends StatelessWidget {
               ),
             ),
 
-            // Detalles inferiores
             Padding(
-              padding: const EdgeInsets.all(14),
+              padding: EdgeInsets.all(isSmall ? 10 : (isMedium ? 12 : 14)),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Row(
                     children: [
@@ -1272,66 +1793,111 @@ class _GoalCard extends StatelessWidget {
                           goal.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                          style: TextStyle(
+                            fontSize: isSmall ? 13 : (isMedium ? 15 : 17),
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                      Text(
-                        '${goal.transactions.length} mov.',
-                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                      ),
+                      if (!isSmall)
+                        Text(
+                          '${goal.transactions.length} mov.',
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  SizedBox(height: isSmall ? 6 : 9),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: LinearProgressIndicator(
                       value: pct / 100.0,
-                      minHeight: 7,
+                      minHeight: isSmall ? 5 : 7,
                       backgroundColor: cs.outlineVariant.withOpacity(0.3),
                       color: goal.isCompleted ? const Color(0xFF10B981) : const Color(0xFF0284C7),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF10B981).withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Avanzado', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-                              const SizedBox(height: 2),
-                              FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  store.formatGoalValue(goal.savedAmount, goal),
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF10B981),
-                                  ),
+                  SizedBox(height: isSmall ? 8 : 11),
+                  if (isSmall)
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Avanzado', style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant)),
+                            Flexible(
+                              child: Text(
+                                store.formatGoalValue(goal.savedAmount, goal),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF10B981),
                                 ),
                               ),
-                            ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(goal.goalType == 'units' ? 'Meta' : 'Precio',
+                                style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant)),
+                            Flexible(
+                              child: Text(
+                                store.formatGoalValue(goal.price, goal),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    )
+                  else
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF10B981).withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Avanzado', style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant)),
+                                const SizedBox(height: 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    store.formatGoalValue(goal.savedAmount, goal),
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF10B981),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: BlueWaterFillCard(
-                          progress: pct / 100.0,
-                          label: goal.goalType == 'units' ? 'Meta' : 'Precio',
-                          value: store.formatGoalValue(goal.price, goal),
-                          alignEnd: true,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: BlueWaterFillCard(
+                            progress: pct / 100.0,
+                            label: goal.goalType == 'units' ? 'Meta' : 'Precio',
+                            value: store.formatGoalValue(goal.price, goal),
+                            alignEnd: true,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -1340,24 +1906,36 @@ class _GoalCard extends StatelessWidget {
       ),
     );
   }
+
+  Color _isReorderBorder(bool reorder, Color catColor) {
+    return reorder ? const Color(0xFF38BDF8) : catColor.withOpacity(0.35);
+  }
 }
 
 class _MiniIconBtn extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
-  const _MiniIconBtn({required this.icon, required this.onTap});
+  final Color bg;
+  final Color fg;
+
+  const _MiniIconBtn({
+    required this.icon,
+    required this.onTap,
+    this.bg = Colors.black54,
+    this.fg = Colors.white,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.black54,
-      borderRadius: BorderRadius.circular(10),
+      color: bg,
+      borderRadius: BorderRadius.circular(9),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(9),
         child: Padding(
-          padding: const EdgeInsets.all(7),
-          child: Icon(icon, size: 16, color: Colors.white),
+          padding: const EdgeInsets.all(6),
+          child: Icon(icon, size: 15, color: fg),
         ),
       ),
     );
@@ -1417,7 +1995,7 @@ class _GradientTagPill extends StatelessWidget {
 // RECTÁNGULO CON AGUA AZUL ANIMADA LLENÁNDOSE
 // ============================================================================
 class BlueWaterFillCard extends StatefulWidget {
-  final double progress; // 0.0 a 1.0
+  final double progress;
   final String label;
   final String value;
   final bool alignEnd;
@@ -1478,7 +2056,7 @@ class _BlueWaterFillCardState extends State<BlueWaterFillCard> with SingleTicker
               ),
             ),
             Padding(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(9),
               child: SizedBox(
                 width: double.infinity,
                 child: Column(
@@ -1493,7 +2071,7 @@ class _BlueWaterFillCardState extends State<BlueWaterFillCard> with SingleTicker
                       fit: BoxFit.scaleDown,
                       child: Text(
                         widget.value,
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
                       ),
                     ),
                   ],
@@ -1555,7 +2133,7 @@ class _WaterWavePainter extends CustomPainter {
 }
 
 // ============================================================================
-// PANTALLA DE DETALLE DEL OBJETIVO (GRÁFICA CIRCULAR + HISTORIAL + CONFETI)
+// PANTALLA DE DETALLE DEL OBJETIVO (EXPORTAR HOJA DE CÁLCULO CSV + HISTORIAL)
 // ============================================================================
 class GoalDetailScreen extends StatefulWidget {
   final GoalsStore store;
@@ -1617,6 +2195,13 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> with SingleTickerPr
           appBar: AppBar(
             title: const Text('Detalle del Objetivo', style: TextStyle(fontWeight: FontWeight.w700)),
             actions: [
+              IconButton(
+                tooltip: 'Exportar Hoja de Cálculo (.CSV)',
+                icon: const Icon(Icons.table_chart_rounded, color: Color(0xFF10B981)),
+                onPressed: () async {
+                  await widget.store.exportGoalHistoryCsv(goal);
+                },
+              ),
               IconButton(
                 icon: const Icon(Icons.edit_rounded),
                 onPressed: () => showModalBottomSheet(
@@ -1683,6 +2268,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> with SingleTickerPr
                                       width: double.infinity,
                                       child: GoalImageBanner(
                                         imagePath: goal.imagePath,
+                                        imageUrl: goal.imageUrl,
                                         iconKey: goal.iconKey,
                                         gradientColors: subGradient,
                                       ),
@@ -1711,7 +2297,6 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> with SingleTickerPr
                             ),
                             const SizedBox(width: 12),
 
-                            // Esquina Superior Derecha: Gráfica Circular
                             _CircularProgressCornerWidget(
                               percent: pct,
                               formattedPercent: widget.store.formatPercent(pct),
@@ -1785,7 +2370,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> with SingleTickerPr
                   ),
                   const SizedBox(height: 18),
 
-                  // Historial con botón '+' integrado en cabecera
+                  // Historial + Botón Exportar Hoja de Cálculo (.CSV) + Añadir avance
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -1802,19 +2387,30 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> with SingleTickerPr
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text('Historial de Movimientos', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                                  const Text('Historial', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                                   Text('${goal.transactions.length} registros', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
                                 ],
                               ),
                             ),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF10B981),
+                                side: BorderSide(color: const Color(0xFF10B981).withOpacity(0.45)),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                              ),
+                              onPressed: () => widget.store.exportGoalHistoryCsv(goal),
+                              icon: const Icon(Icons.table_chart_rounded, size: 16),
+                              label: const Text('Excel / CSV', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                            ),
+                            const SizedBox(width: 8),
                             FilledButton.icon(
                               style: FilledButton.styleFrom(
                                 backgroundColor: const Color(0xFF0284C7),
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               ),
                               onPressed: () => _openTxModal(context, goal),
                               icon: const Icon(Icons.add_rounded, size: 18),
-                              label: const Text('Añadir avance', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                              label: const Text('Avance', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                             ),
                           ],
                         ),
@@ -2053,7 +2649,7 @@ class _CircularProgressCornerWidget extends StatelessWidget {
 }
 
 // ============================================================================
-// FORMULARIO CREAR / EDITAR OBJETIVO
+// FORMULARIO CREAR / EDITAR OBJETIVO (CON FOTOS PREDEFINIDAS DE LA WEB Y GALERÍA)
 // ============================================================================
 class GoalFormSheet extends StatefulWidget {
   final GoalsStore store;
@@ -2076,6 +2672,7 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
   String _subcategory = 'Tecnología';
   String _goalType = 'financial';
   String? _imagePath;
+  String? _imageUrl;
   String _iconKey = 'tech';
 
   @override
@@ -2096,7 +2693,10 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
       _unitCtrl.text = g.unit;
       _priceCtrl.text = g.price.toString();
       _imagePath = g.imagePath;
+      _imageUrl = g.imageUrl;
       _iconKey = g.iconKey;
+    } else {
+      _imageUrl = AppConstants.presetImages.first.url;
     }
   }
 
@@ -2104,7 +2704,10 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
     final picker = ImagePicker();
     final XFile? picked = await picker.pickImage(source: ImageSource.gallery, maxWidth: 900, imageQuality: 80);
     if (picked != null) {
-      setState(() => _imagePath = picked.path);
+      setState(() {
+        _imagePath = picked.path;
+        _imageUrl = null;
+      });
     }
   }
 
@@ -2135,10 +2738,11 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(16),
                   child: SizedBox(
-                    width: 72,
-                    height: 72,
+                    width: 76,
+                    height: 76,
                     child: GoalImageBanner(
                       imagePath: _imagePath,
+                      imageUrl: _imageUrl,
                       iconKey: _iconKey,
                       gradientColors: AppConstants.getSubcategoryGradient(
                         _category,
@@ -2159,10 +2763,13 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
                         icon: const Icon(Icons.photo_library_rounded, size: 18),
                         label: const Text('Subir foto de galería'),
                       ),
-                      if (_imagePath != null)
+                      if (_imagePath != null || _imageUrl != null)
                         TextButton(
-                          onPressed: () => setState(() => _imagePath = null),
-                          child: const Text('Quitar foto', style: TextStyle(color: Colors.redAccent)),
+                          onPressed: () => setState(() {
+                            _imagePath = null;
+                            _imageUrl = null;
+                          }),
+                          child: const Text('Usar solo icono', style: TextStyle(color: Colors.redAccent, fontSize: 12)),
                         ),
                     ],
                   ),
@@ -2171,8 +2778,56 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
             ),
             const SizedBox(height: 10),
 
+            // Galería rápida de imágenes predefinidas (idéntica a la versión web)
+            const Text(
+              'O elige una imagen predefinida:',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey),
+            ),
+            const SizedBox(height: 6),
             SizedBox(
-              height: 44,
+              height: 54,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: AppConstants.presetImages.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, i) {
+                  final preset = AppConstants.presetImages[i];
+                  final selected = _imagePath == null && _imageUrl == preset.url;
+                  return InkWell(
+                    onTap: () => setState(() {
+                      _imagePath = null;
+                      _imageUrl = preset.url;
+                      _iconKey = preset.key;
+                    }),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      width: 68,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: selected ? const Color(0xFF0EA5E9) : Colors.transparent,
+                          width: 2.5,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Image.network(
+                        preset.url,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: Colors.blueGrey.withOpacity(0.3),
+                          child: Icon(AppConstants.resolveIconByKey(preset.key), size: 20),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            // Iconos rápidos alternativos
+            SizedBox(
+              height: 42,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: AppConstants.presetIcons.length,
@@ -2181,20 +2836,21 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
                   final item = AppConstants.presetIcons[i];
                   final String key = item['key'] as String;
                   final IconData iconData = item['icon'] as IconData;
-                  final selected = _imagePath == null && _iconKey == key;
+                  final selected = _imagePath == null && _imageUrl == null && _iconKey == key;
                   return InkWell(
                     onTap: () => setState(() {
                       _imagePath = null;
+                      _imageUrl = null;
                       _iconKey = key;
                     }),
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
-                      width: 44,
+                      width: 42,
                       decoration: BoxDecoration(
                         color: selected ? const Color(0xFF0284C7) : Colors.grey.withOpacity(0.15),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Icon(iconData, color: selected ? Colors.white : null, size: 20),
+                      child: Icon(iconData, color: selected ? Colors.white : null, size: 19),
                     ),
                   );
                 },
@@ -2333,6 +2989,7 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
                     ..unit = _goalType == 'units' ? (_unitCtrl.text.trim().isEmpty ? 'unidades' : _unitCtrl.text.trim()) : ''
                     ..price = price
                     ..imagePath = _imagePath
+                    ..imageUrl = _imageUrl
                     ..iconKey = _iconKey;
                   await widget.store.updateGoal(updated);
                 } else {
@@ -2346,7 +3003,9 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
                     goalType: _goalType,
                     unit: _goalType == 'units' ? (_unitCtrl.text.trim().isEmpty ? 'unidades' : _unitCtrl.text.trim()) : '',
                     price: price,
+                    pinned: false,
                     imagePath: _imagePath,
+                    imageUrl: _imageUrl,
                     iconKey: _iconKey,
                     transactions: initVal > 0
                         ? [
@@ -2515,25 +3174,129 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
 }
 
 // ============================================================================
-// PANEL DE AJUSTES (TEMA OSCURO/CLARO, DIVISA, MEMORIA LOCAL Y REINICIO)
+// PANEL DE CONFIGURACIÓN (EXPORTAR / RESTAURAR JSON CON WEB LOCAL + AJUSTES)
 // ============================================================================
 class SettingsSheet extends StatelessWidget {
   final GoalsStore store;
   const SettingsSheet({super.key, required this.store});
+
+  Future<void> _pickAndRestoreJson(BuildContext context) async {
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (result == null || result.isEmpty) return;
+
+      final path = result.single.path;
+      if (path == null) return;
+      final content = await File(path).readAsString();
+      final count = await store.importBackupFromJsonString(content);
+
+      if (context.mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Sincronizado: $count objetivos restaurados desde JSON.')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Error al leer el archivo JSON. Verifica que sea un respaldo válido.')),
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: store,
       builder: (context, _) {
-        return Padding(
+        return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Configuración', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+              const Text('Configuración y Sincronización', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               const SizedBox(height: 16),
+
+              // Bloque de Exportar / Restaurar JSON (compatible con App Web Local y otro móvil)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0284C7).withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFF0EA5E9).withOpacity(0.35)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.sync_alt_rounded, color: Color(0xFF38BDF8), size: 20),
+                        SizedBox(width: 8),
+                        Text(
+                          'Respaldo y Sincronización (.JSON)',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Exporta un archivo .json compatible 100% con la app Web Local o para restaurar todos tus objetivos al cambiar de teléfono.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0284C7),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                            ),
+                            onPressed: () => store.exportAndShareBackupJson(),
+                            icon: const Icon(Icons.upload_file_rounded, size: 17),
+                            label: const Text('Exportar JSON', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF10B981),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                            ),
+                            onPressed: () => _pickAndRestoreJson(context),
+                            icon: const Icon(Icons.download_rounded, size: 17),
+                            label: const Text('Restaurar JSON', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: store.buildSyncJsonString()));
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('JSON copiado al portapapeles.')),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.copy_rounded, size: 14),
+                        label: const Text('Copiar JSON al portapapeles', style: TextStyle(fontSize: 11.5)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+
               Container(
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.45),
@@ -2569,27 +3332,6 @@ class SettingsSheet extends StatelessWidget {
                 },
               ),
               const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF10B981).withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFF10B981).withOpacity(0.3)),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.verified_user_rounded, color: Color(0xFF10B981)),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Memoria local activa: todos tus objetivos, fotos y movimientos se guardan en el dispositivo.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
               OutlinedButton.icon(
                 onPressed: () {
                   Navigator.pop(context);
@@ -2637,16 +3379,18 @@ class SettingsSheet extends StatelessWidget {
 }
 
 // ============================================================================
-// IMAGEN O ICONO DE OBJETIVO + CONFETI CELEBRATORIO
+// IMAGEN O ICONO DE OBJETIVO (SOPORTA ARCHIVO LOCAL, URL WEB Y BASE64) + CONFETI
 // ============================================================================
 class GoalImageBanner extends StatelessWidget {
   final String? imagePath;
+  final String? imageUrl;
   final String iconKey;
   final List<Color> gradientColors;
 
   const GoalImageBanner({
     super.key,
     this.imagePath,
+    this.imageUrl,
     required this.iconKey,
     this.gradientColors = const [Color(0xFF0284C7), Color(0xFF1E1B4B)],
   });
@@ -2656,6 +3400,24 @@ class GoalImageBanner extends StatelessWidget {
     if (imagePath != null && imagePath!.isNotEmpty && File(imagePath!).existsSync()) {
       return Image.file(File(imagePath!), fit: BoxFit.cover);
     }
+    if (imageUrl != null && imageUrl!.isNotEmpty) {
+      if (imageUrl!.startsWith('data:image/') && imageUrl!.contains(',')) {
+        try {
+          final bytes = base64Decode(imageUrl!.split(',').last);
+          return Image.memory(bytes, fit: BoxFit.cover);
+        } catch (_) {}
+      } else if (imageUrl!.startsWith('http')) {
+        return Image.network(
+          imageUrl!,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => _fallbackGradientIcon(),
+        );
+      }
+    }
+    return _fallbackGradientIcon();
+  }
+
+  Widget _fallbackGradientIcon() {
     return Container(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -2667,7 +3429,7 @@ class GoalImageBanner extends StatelessWidget {
       child: Center(
         child: Icon(
           AppConstants.resolveIconByKey(iconKey),
-          size: 46,
+          size: 42,
           color: Colors.white.withOpacity(0.92),
         ),
       ),
